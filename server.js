@@ -5,7 +5,7 @@ const cors = require("cors");
 const path = require("path");
 const session = require("express-session");
 
-// Load environment variables FIRST
+// Load environment variables
 dotenv.config();
 
 const passport = require("./config/passport");
@@ -28,15 +28,39 @@ const interviewRoutes = require("./routes/interviewRoutes");
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Middleware
+/* ===========================
+   CORS Configuration
+=========================== */
+
+const allowedOrigins = [
+  "http://localhost:5173",
+  "https://jobportal-frontend-lac.vercel.app",
+];
+
 app.use(
   cors({
-    origin: [
-      "https://jobportal-frontend-lac.vercel.app/",
-    ],
+    origin: function (origin, callback) {
+      // Allow requests with no origin (Postman, mobile apps)
+      if (!origin) return callback(null, true);
+
+      if (allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Not allowed by CORS"));
+    },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
+
+// Handle preflight requests
+app.options("*", cors());
+
+/* ===========================
+   Middleware
+=========================== */
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -47,8 +71,9 @@ app.use(
     resave: false,
     saveUninitialized: false,
     cookie: {
-      secure: false,
+      secure: process.env.NODE_ENV === "production",
       httpOnly: true,
+      sameSite: "lax",
       maxAge: 1000 * 60 * 60 * 24,
     },
   })
@@ -57,7 +82,10 @@ app.use(
 app.use(passport.initialize());
 app.use(passport.session());
 
-// Routes
+/* ===========================
+   Routes
+=========================== */
+
 app.use("/api/auth", authRoutes);
 app.use("/api/jobs", jobRoutes);
 app.use("/api/dashboard", dashboardRoutes);
@@ -73,15 +101,24 @@ app.use("/api/resumes", resumeRoutes);
 app.use("/api/subscriptions", subscriptionRoutes);
 app.use("/api/interviews", interviewRoutes);
 
-// Static folder
+/* ===========================
+   Static Folder
+=========================== */
+
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
-// Base Route
+/* ===========================
+   Base Route
+=========================== */
+
 app.get("/", (req, res) => {
   res.send("Job Portal API is running 🚀");
 });
 
-// MongoDB Connection
+/* ===========================
+   MongoDB Connection
+=========================== */
+
 mongoose
   .connect(process.env.MONGODB_URI)
   .then(() => {

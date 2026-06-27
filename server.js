@@ -10,6 +10,7 @@ dotenv.config();
 
 const passport = require("./config/passport");
 
+// Routes
 const authRoutes = require("./routes/authRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const jobRoutes = require("./routes/jobRoutes");
@@ -29,7 +30,7 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 /* ===========================
-   CORS Configuration
+   CORS
 =========================== */
 
 const allowedOrigins = [
@@ -39,8 +40,8 @@ const allowedOrigins = [
 
 app.use(
   cors({
-    origin: function (origin, callback) {
-      // Allow requests with no origin (Postman, mobile apps)
+    origin: (origin, callback) => {
+      // Allow Postman, mobile apps, etc.
       if (!origin) return callback(null, true);
 
       if (allowedOrigins.includes(origin)) {
@@ -54,9 +55,6 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
-
-// Handle preflight requests
-app.options("*", cors());
 
 /* ===========================
    Middleware
@@ -83,7 +81,7 @@ app.use(passport.initialize());
 app.use(passport.session());
 
 /* ===========================
-   Routes
+   API Routes
 =========================== */
 
 app.use("/api/auth", authRoutes);
@@ -108,11 +106,38 @@ app.use("/api/interviews", interviewRoutes);
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 /* ===========================
-   Base Route
+   Home Route
 =========================== */
 
 app.get("/", (req, res) => {
-  res.send("Job Portal API is running 🚀");
+  res.status(200).json({
+    success: true,
+    message: "Job Portal API is running 🚀",
+  });
+});
+
+/* ===========================
+   404 Route
+=========================== */
+
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "Route not found",
+  });
+});
+
+/* ===========================
+   Global Error Handler
+=========================== */
+
+app.use((err, req, res, next) => {
+  console.error(err);
+
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || "Internal Server Error",
+  });
 });
 
 /* ===========================
@@ -128,6 +153,8 @@ mongoose
       console.log(`🚀 Server running on port ${PORT}`);
     });
   })
-  .catch((error) => {
-    console.error("❌ MongoDB connection failed:", error.message);
+  .catch((err) => {
+    console.error("❌ MongoDB Connection Failed");
+    console.error(err.message);
+    process.exit(1);
   });

@@ -29,6 +29,14 @@ const interviewRoutes = require("./routes/interviewRoutes");
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Fix double-slash URLs (e.g. //api/otp/... → /api/otp/...)
+app.use((req, res, next) => {
+  if (req.url.startsWith("//")) {
+    req.url = req.url.replace(/\/\/+/g, "/");
+  }
+  next();
+});
+
 /* ===========================
    CORS
 =========================== */

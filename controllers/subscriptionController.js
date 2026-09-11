@@ -187,37 +187,6 @@ exports.createOrder = async (req, res) => {
   }
 };
 
-exports.verifyPayment = async (req, res) => {
-  try {
-    const recruiterId = req.user?._id;
-    const orderId = req.body.orderId;
-    const normalizedPlan = normalizePlanKey(req.body.plan);
-
-    if (!recruiterId) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized recruiter",
-      });
-    }
-
-    if (!orderId || !normalizedPlan || normalizedPlan === "free") {
-      return res.status(400).json({
-        success: false,
-        message: "orderId and valid paid plan are required",
-      });
-    }
-
-    const planConfig = SUBSCRIPTION_PLAN_CONFIG[normalizedPlan];
-
-    if (!planConfig) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid recruiter plan",
-      });
-    }
-
-    const recruiter = await Recruiter.findById(recruiterId);
-
 const activateSubscriptionForOrder = async ({ orderId, paymentId }) => {
   const subscription = await Subscription.findOne({ orderId });
   if (!subscription) {

@@ -42,22 +42,7 @@ exports.sendEmailOtp = async (req, res) => {
         const otp = generateOtp();
         const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
 
-        // Delete old OTP entries for same email
-        await EmailOtp.deleteMany({ email });
-
-        // Save new OTP in database
-        const otpEntry = new EmailOtp({
-            email,
-            otp,
-            expiresAt,
-            verified: false,
-        });
-
-        await otpEntry.save();
-        console.log(`✅ OTP saved in DB for: ${email}`);
-
-        // Send OTP email
-        await transporter.sendMail({
+        const mailOptions = {
             from: `"Job Portal" <${emailUser}>`,
             to: email,
             subject: "Your Email Verification OTP",
@@ -72,9 +57,17 @@ exports.sendEmailOtp = async (req, res) => {
           <p style="color: #888; font-size: 12px;">If you did not request this, please ignore this email.</p>
         </div>
       `,
-        });
+        };
 
-        console.log(`✅ OTP email sent to: ${email}`);
+        // ✅ Delete old OTPs first, then save + send email IN PARALLEL (faster)
+        await EmailOtp.deleteMany({ email });
+
+        await Promise.all([
+            EmailOtp.create({ email, otp, expiresAt, verified: false }),
+            transporter.sendMail(mailOptions),
+        ]);
+
+        console.log(`✅ OTP saved & email sent to: ${email}`);
 
         return res.status(200).json({
             success: true,

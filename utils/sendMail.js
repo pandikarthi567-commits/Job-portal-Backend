@@ -9,8 +9,8 @@ const nodemailer = require("nodemailer");
  * 3. Nodemailer SMTP (Works locally on localhost)
  */
 const sendEmail = async ({ to, subject, html, text }) => {
-  const brevoApiKey = process.env.BREVO_API_KEY;
-  const resendApiKey = process.env.RESEND_API_KEY;
+  const brevoApiKey = process.env.BREVO_API_KEY ? process.env.BREVO_API_KEY.trim() : null;
+  const resendApiKey = process.env.RESEND_API_KEY ? process.env.RESEND_API_KEY.trim() : null;
   const senderEmail = process.env.EMAIL_USER || "karthikp152005@gmail.com";
   const senderName = "Job Portal";
 
@@ -49,7 +49,8 @@ const sendEmail = async ({ to, subject, html, text }) => {
   // 2. Try Resend HTTP API
   if (resendApiKey) {
     try {
-      console.log(`📨 Sending email via Resend HTTP API to: ${to}`);
+      const keyPrefix = resendApiKey.substring(0, 6);
+      console.log(`📨 Sending email via Resend HTTP API to: ${to} (Key: ${keyPrefix}... len: ${resendApiKey.length})`);
       const response = await axios.post(
         "https://api.resend.com/emails",
         {

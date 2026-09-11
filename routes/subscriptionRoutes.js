@@ -8,6 +8,7 @@ const canViewApplicantContact = require("../middleware/canViewApplicantContact")
 const {
   createOrder,
   verifyPayment,
+  handleCashfreeWebhook,
   getMySubscription,
   getSubscriptionHistory,
   cancelMySubscription,
@@ -26,6 +27,7 @@ const {
 
 router.post("/create-order", recruiterAuth, createOrder);
 router.post("/verify-payment", recruiterAuth, verifyPayment);
+router.post("/webhook", handleCashfreeWebhook);
 router.get("/me", recruiterAuth, getMySubscription);
 router.get("/history", recruiterAuth, getSubscriptionHistory);
 router.patch("/cancel", recruiterAuth, cancelMySubscription);

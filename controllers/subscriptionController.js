@@ -218,6 +218,89 @@ exports.verifyPayment = async (req, res) => {
 
     const recruiter = await Recruiter.findById(recruiterId);
 
+const activateSubscriptionForOrder = async ({ orderId, paymentId }) => {
+  const subscription = await Subscription.findOne({ orderId });
+  if (!subscription) {
+    console.warn(`Subscription record not found for orderId: ${orderId}`);
+    return null;
+  }
+
+  const recruiter = await Recruiter.findById(subscription.recruiter);
+  if (!recruiter) {
+    console.warn(`Recruiter not found for subscription ${subscription._id}`);
+    return null;
+  }
+
+  if (subscription.status === "active") {
+    const syncedRecruiter = await syncRecruiterPlan(recruiter._id);
+    return { alreadyActivated: true, subscription, recruiter: syncedRecruiter };
+  }
+
+  const normalizedPlan = normalizePlanKey(subscription.plan);
+  const planConfig = SUBSCRIPTION_PLAN_CONFIG[normalizedPlan];
+  const duration = planConfig?.duration || 30;
+
+  const startDate = new Date();
+  const endDate = new Date();
+  endDate.setDate(endDate.getDate() + duration);
+
+  await Subscription.updateMany(
+    { recruiter: recruiter._id, status: "active" },
+    { $set: { status: "expired" } }
+  );
+
+  subscription.status = "active";
+  subscription.paymentId = String(paymentId || orderId);
+  subscription.startDate = startDate;
+  subscription.endDate = endDate;
+  if (planConfig?.features) {
+    subscription.planDetails = planConfig.features;
+  }
+  await subscription.save();
+
+  applyPlanToRecruiter(recruiter, normalizedPlan, {
+    status: "active",
+    activatedAt: startDate,
+    expiresAt: endDate,
+  });
+
+  await recruiter.save();
+  const syncedRecruiter = await syncRecruiterPlan(recruiter._id);
+
+  return { alreadyActivated: false, subscription, recruiter: syncedRecruiter };
+};
+
+exports.verifyPayment = async (req, res) => {
+  try {
+    const recruiterId = req.user?._id;
+    const orderId = req.body.orderId;
+    const normalizedPlan = normalizePlanKey(req.body.plan);
+
+    if (!recruiterId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized recruiter",
+      });
+    }
+
+    if (!orderId || !normalizedPlan || normalizedPlan === "free") {
+      return res.status(400).json({
+        success: false,
+        message: "orderId and valid paid plan are required",
+      });
+    }
+
+    const planConfig = SUBSCRIPTION_PLAN_CONFIG[normalizedPlan];
+
+    if (!planConfig) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid recruiter plan",
+      });
+    }
+
+    const recruiter = await Recruiter.findById(recruiterId);
+
     if (!recruiter) {
       return res.status(404).json({
         success: false,
@@ -243,80 +326,39 @@ exports.verifyPayment = async (req, res) => {
       });
     }
 
-    const alreadyActivated = await Subscription.findOne({
-      recruiter: recruiterId,
+    const result = await activateSubscriptionForOrder({
       orderId,
-      status: "active",
+      paymentId: orderData.cf_order_id || orderData.order_id || orderId,
     });
 
-    if (alreadyActivated) {
-      const syncedRecruiter = await syncRecruiterPlan(recruiterId);
-
-      return res.status(200).json({
-        success: true,
-        message: "Subscription already activated",
-        subscription: alreadyActivated,
-        recruiter: syncedRecruiter,
-      });
-    }
-
-    const startDate = new Date();
-    const endDate = new Date();
-    endDate.setDate(endDate.getDate() + planConfig.duration);
-
-    await Subscription.updateMany(
-      { recruiter: recruiterId, status: "active" },
-      { $set: { status: "expired" } }
-    );
-
-    const subscription = await Subscription.findOneAndUpdate(
-      { recruiter: recruiterId, orderId },
-      {
-        $set: {
-          status: "active",
-          paymentId: String(
-            orderData.cf_order_id || orderData.order_id || orderId
-          ),
-          startDate,
-          endDate,
-          planDetails: planConfig.features,
-        },
-      },
-      { returnDocument: "after" }
-    );
-
-    if (!subscription) {
+    if (!result) {
       return res.status(404).json({
         success: false,
         message: "Subscription record not found for this order",
       });
     }
 
-    applyPlanToRecruiter(recruiter, normalizedPlan, {
-      status: "active",
-      activatedAt: startDate,
-      expiresAt: endDate,
-    });
-
-    await recruiter.save();
+    const currentRecruiter = result.recruiter;
 
     return res.status(200).json({
       success: true,
-      message: "Subscription activated",
-      subscription,
+      message: result.alreadyActivated
+        ? "Subscription already activated"
+        : "Subscription activated",
+      subscription: result.subscription,
       recruiter: {
-        _id: recruiter._id,
-        planKey: recruiter.planKey,
-        planName: recruiter.planName,
-        planPrice: recruiter.planPrice,
-        planLocationsLimit: recruiter.planLocationsLimit,
-        planApplicantsLimit: recruiter.planApplicantsLimit,
-        planContactAccess: recruiter.planContactAccess,
-        planAiScoreAccess: recruiter.planAiScoreAccess,
-        planAiDescriptionAccess: recruiter.planAiDescriptionAccess,
-        planStatus: recruiter.planStatus,
-        planActivatedAt: recruiter.planActivatedAt,
-        planExpiresAt: recruiter.planExpiresAt,
+        _id: currentRecruiter._id,
+        planKey: currentRecruiter.planKey,
+        planName: currentRecruiter.planName,
+        planPrice: currentRecruiter.planPrice,
+        planLocationsLimit: currentRecruiter.planLocationsLimit,
+        planApplicantsLimit: currentRecruiter.planApplicantsLimit,
+        planContactAccess: currentRecruiter.planContactAccess,
+        planAiScoreAccess: currentRecruiter.planAiScoreAccess,
+        planAiDescriptionAccess: currentRecruiter.planAiDescriptionAccess,
+        planStatus: currentRecruiter.planStatus,
+        planActivatedAt: currentRecruiter.planActivatedAt,
+        planExpiresAt: currentRecruiter.planExpiresAt,
       },
     });
   } catch (error) {
@@ -326,6 +368,77 @@ exports.verifyPayment = async (req, res) => {
       success: false,
       message:
         error?.response?.data?.message || "Payment verification failed",
+    });
+  }
+};
+
+exports.handleCashfreeWebhook = async (req, res) => {
+  try {
+    const signature = req.headers["x-webhook-signature"];
+    const timestamp = req.headers["x-webhook-timestamp"];
+    const rawBody = req.rawBody || JSON.stringify(req.body);
+
+    console.log("🔔 Cashfree Webhook received:", {
+      type: req.body?.type,
+      signature: signature ? "present" : "missing",
+      timestamp,
+    });
+
+    // Verify webhook signature if header is present
+    if (signature && timestamp && rawBody) {
+      try {
+        cashfree.PGVerifyWebhookSignature(signature, rawBody, timestamp);
+        console.log("✅ Cashfree webhook signature verified");
+      } catch (sigErr) {
+        console.error("❌ Cashfree webhook signature error:", sigErr.message);
+        return res.status(400).json({
+          success: false,
+          message: "Invalid webhook signature",
+        });
+      }
+    }
+
+    const event = req.body;
+    const eventType = event?.type;
+    const orderData = event?.data?.order;
+    const paymentData = event?.data?.payment;
+
+    const orderId = orderData?.order_id || event?.data?.order_id;
+    const paymentId = paymentData?.cf_payment_id || event?.data?.payment_id || orderId;
+
+    if (!orderId) {
+      console.warn("⚠️ Webhook missing orderId:", event);
+      return res.status(200).json({ received: true });
+    }
+
+    const isSuccess =
+      eventType === "PAYMENT_SUCCESS_WEBHOOK" ||
+      paymentData?.payment_status === "SUCCESS" ||
+      orderData?.order_status === "PAID";
+
+    if (isSuccess) {
+      console.log(`💰 Webhook: Activating subscription for orderId: ${orderId}`);
+      await activateSubscriptionForOrder({ orderId, paymentId });
+    } else if (
+      eventType === "PAYMENT_FAILED_WEBHOOK" ||
+      paymentData?.payment_status === "FAILED"
+    ) {
+      console.log(`⚠️ Webhook: Payment failed for orderId: ${orderId}`);
+      await Subscription.findOneAndUpdate(
+        { orderId },
+        { $set: { status: "failed" } }
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Webhook processed successfully",
+    });
+  } catch (error) {
+    console.error("❌ handleCashfreeWebhook error:", error);
+    return res.status(200).json({
+      success: false,
+      message: error.message,
     });
   }
 };

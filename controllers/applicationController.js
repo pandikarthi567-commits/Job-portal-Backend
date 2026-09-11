@@ -135,7 +135,19 @@ const getLocalFilePath = (value) => {
   }
 
   const cleanPath = filePath.startsWith("/") ? filePath.slice(1) : filePath;
-  return path.join(process.cwd(), cleanPath);
+  const directPath = path.join(process.cwd(), cleanPath);
+  if (fs.existsSync(directPath)) return directPath;
+
+  const appRelativePath = path.resolve(__dirname, "..", cleanPath);
+  if (fs.existsSync(appRelativePath)) return appRelativePath;
+
+  const fileName = cleanPath.split("/").pop().split("\\").pop();
+  if (fileName) {
+    const uploadPath = path.resolve(__dirname, "../uploads", fileName);
+    if (fs.existsSync(uploadPath)) return uploadPath;
+  }
+
+  return directPath;
 };
 
 const getApplicantDetails = async (userId) => {
@@ -208,6 +220,18 @@ const buildApplicantResponse = (application, profile, recruiterPlan) => {
     screeningResult: recruiterPlan?.canViewAiScore
       ? application?.screeningResult || "Not Screened"
       : "Locked",
+    matchedSkills: recruiterPlan?.canViewAiScore
+      ? application?.matchedSkills || []
+      : [],
+    missingSkills: recruiterPlan?.canViewAiScore
+      ? application?.missingSkills || []
+      : [],
+    similarityScore: recruiterPlan?.canViewAiScore
+      ? application?.similarityScore || 0
+      : 0,
+    skillsScore: recruiterPlan?.canViewAiScore
+      ? application?.skillsScore || 0
+      : 0,
     applicant: {
       _id: applicantObject?._id || applicantId || null,
       name: profile?.name || applicantObject?.name || "",
@@ -307,6 +331,12 @@ const screenSingleApplication = async (application, job) => {
 
     application.screeningScore = score;
     application.screeningResult = result;
+    application.matchedSkills = response?.data?.matched_skills || [];
+    application.missingSkills = response?.data?.missing_skills || [];
+    application.similarityScore = Number(response?.data?.similarity_score || 0);
+    application.skillsScore = Number(
+      response?.data?.skills_score || response?.data?.skill_score || 0
+    );
 
     if (result === "Selected") {
       application.status = "Shortlisted";
@@ -376,12 +406,37 @@ exports.applyJob = async (req, res) => {
       });
     }
 
+    // Handle resume from upload or profile
+    let profile = await Profile.findOne({ user: req.user.id });
+    if (!profile) {
+      profile = await Profile.create({ user: req.user.id });
+    }
+
+    if (req.file) {
+      profile.resume = {
+        name: req.file.originalname,
+        url: `/uploads/${req.file.filename}`,
+        uploadedAt: new Date(),
+      };
+      await profile.save();
+    }
+
+    const resumeVal = profile?.resume;
+    const resumePath = getLocalFilePath(resumeVal);
+
+    if (!resumeVal || (!resumePath && !profile?.resume?.url)) {
+      return res.status(400).json({
+        message: "Please upload your resume to apply for this job",
+      });
+    }
+
     const application = await Application.create({
       job: jobId,
       applicant: req.user.id,
       status: "Applied",
       screeningScore: 0,
       screeningResult: "Not Screened",
+      resumeUrl: buildPublicFileUrl(profile.resume),
     });
 
     if (!Array.isArray(job.applicants)) {
@@ -486,9 +541,21 @@ exports.applyJob = async (req, res) => {
       );
     }
 
+    // Run AI resume screening immediately
+    await screenSingleApplication(application, job);
+
     return res.status(201).json({
       message: "Applied successfully",
       application,
+      analysis: {
+        match_score: application.screeningScore || 0,
+        result: application.screeningResult || "Not Screened",
+        status: application.status,
+        matched_skills: application.matchedSkills || [],
+        missing_skills: application.missingSkills || [],
+        similarity_score: application.similarityScore || 0,
+        skills_score: application.skillsScore || 0,
+      },
     });
   } catch (error) {
     console.error("applyJob error:", error?.message || error, error?.stack || "");
@@ -522,6 +589,10 @@ exports.getMyAppliedJobs = async (req, res) => {
         status: application.status,
         screeningScore: application.screeningScore || 0,
         screeningResult: application.screeningResult || "Not Screened",
+        matchedSkills: application.matchedSkills || [],
+        missingSkills: application.missingSkills || [],
+        similarityScore: application.similarityScore || 0,
+        skillsScore: application.skillsScore || 0,
         ...application.job.toObject(),
       }));
 
@@ -935,6 +1006,72 @@ exports.updateApplicationStatus = async (req, res) => {
     return res.status(500).json({
       message: "Failed to update application status",
       error: error?.message || "Unknown server error",
+    });
+  }
+};
+/* ================= PREVIEW / TEST MATCH BEFORE APPLYING ================= */
+
+exports.previewMatch = async (req, res) => {
+  try {
+    const { jobId } = req.body;
+
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({ message: "Unauthorized user" });
+    }
+
+    if (!jobId) {
+      return res.status(400).json({ message: "Job ID is required" });
+    }
+
+    const job = await Job.findById(jobId);
+    if (!job) {
+      return res.status(404).json({ message: "Job not found" });
+    }
+
+    let resumePath = "";
+
+    if (req.file) {
+      resumePath = req.file.path;
+    } else {
+      const profile = await Profile.findOne({ user: req.user.id });
+      if (profile && profile.resume) {
+        resumePath = getLocalFilePath(profile.resume);
+      }
+    }
+
+    if (!resumePath || !fs.existsSync(resumePath)) {
+      return res.status(400).json({
+        message: "No resume found. Please upload a resume file to analyze.",
+      });
+    }
+
+    const jobDesc = getJobDescriptionText(job);
+    const form = new FormData();
+    form.append("resume", fs.createReadStream(resumePath));
+    form.append("job", jobDesc);
+
+    const response = await matcherClient.post(PYTHON_MATCHER_URL, form, {
+      headers: form.getHeaders(),
+    });
+
+    return res.status(200).json({
+      success: true,
+      analysis: {
+        match_score: Number(response.data?.match_score || 0),
+        result: response.data?.result || "Processing",
+        matched_skills: response.data?.matched_skills || [],
+        missing_skills: response.data?.missing_skills || [],
+        similarity_score: Number(response.data?.similarity_score || 0),
+        skills_score: Number(
+          response.data?.skills_score || response.data?.skill_score || 0
+        ),
+      },
+    });
+  } catch (error) {
+    console.error("previewMatch error:", error?.message || error);
+    return res.status(500).json({
+      message: "Failed to analyze resume match",
+      error: error?.message || "Internal server error",
     });
   }
 };

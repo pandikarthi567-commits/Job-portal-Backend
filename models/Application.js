@@ -1,4 +1,4 @@
-const mongoose = require("mongoose");
+﻿const mongoose = require("mongoose");
 
 const applicationSchema = new mongoose.Schema(
   {
@@ -29,6 +29,26 @@ const applicationSchema = new mongoose.Schema(
       type: String,
       enum: ["Selected", "Processing", "Rejected", "Not Screened"],
       default: "Not Screened",
+    },
+    matchedSkills: {
+      type: [String],
+      default: [],
+    },
+    missingSkills: {
+      type: [String],
+      default: [],
+    },
+    similarityScore: {
+      type: Number,
+      default: 0,
+    },
+    skillsScore: {
+      type: Number,
+      default: 0,
+    },
+    resumeUrl: {
+      type: String,
+      default: "",
     },
   },
   { timestamps: true }
